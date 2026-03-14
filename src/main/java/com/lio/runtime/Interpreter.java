@@ -7,7 +7,10 @@ import java.util.Map;
 
 import com.lio.ast.Expr;
 import com.lio.ast.Stmt;
+import com.lio.module.ModuleLoader;
 import com.lio.token.TokenType;
+
+import java.nio.file.Path;
 
 /**
  * 树遍历解释器，递归遍历 AST 并执行代码
@@ -22,6 +25,10 @@ public class Interpreter {
     private final LioOutputStream stdout;
     /** 标准错误通道 */
     private final LioOutputStream stderr;
+    /** 模块加载器 */
+    private ModuleLoader moduleLoader;
+    /** 当前执行文件的目录（用于解析模块相对路径） */
+    private Path currentDir;
 
     public Interpreter() {
         this(LioOutputStream.STDOUT, LioOutputStream.STDERR);
@@ -152,6 +159,20 @@ public class Interpreter {
         }
     }
 
+    /** REPL 模式执行：若最后一条语句是表达式语句，返回其求值结果 */
+    public Object interpretRepl(List<Stmt> statements) {
+        Object lastValue = null;
+        for (int i = 0; i < statements.size(); i++) {
+            Stmt stmt = statements.get(i);
+            if (i == statements.size() - 1 && stmt instanceof Stmt.ExpressionStmt exprStmt) {
+                lastValue = evaluate(exprStmt.expression());
+            } else {
+                execute(stmt);
+            }
+        }
+        return lastValue;
+    }
+
     /** 在指定环境下执行块 */
     public void executeBlock(List<Stmt> statements, Environment env) {
         Environment previous = this.environment;
@@ -187,7 +208,7 @@ public class Interpreter {
             case Stmt.SwitchStmt s -> executeSwitch(s);
             case Stmt.ThrowStmt s -> throw new RuntimeException(stringify(evaluate(s.value())));
             case Stmt.TryCatchStmt s -> executeTryCatch(s);
-            case Stmt.ImportStmt s -> {} // import 暂不实现
+            case Stmt.ImportStmt s -> executeImport(s);
             case Stmt.ExportStmt s -> execute(s.declaration()); // export 直接执行声明
         }
     }
@@ -364,6 +385,21 @@ public class Interpreter {
             if (s.finallyBlock() != null) {
                 executeBlock(s.finallyBlock(), new Environment(environment));
             }
+        }
+    }
+
+    /** 执行 import 语句：加载模块并将导入的符号绑定到当前作用域 */
+    private void executeImport(Stmt.ImportStmt s) {
+        String modulePath = (String) s.source().literal();
+        Map<String, Object> exports = getModuleLoader().loadModule(modulePath, currentDir);
+
+        for (Stmt.ImportSpecifier spec : s.specifiers()) {
+            String importedName = spec.imported().lexeme();
+            String localName = spec.local().lexeme();
+            if (!exports.containsKey(importedName)) {
+                throw new RuntimeException("模块未导出符号: " + importedName);
+            }
+            environment.define(localName, exports.get(importedName));
         }
     }
 
@@ -766,5 +802,18 @@ public class Interpreter {
 
     public Environment getGlobals() {
         return globals;
+    }
+
+    /** 设置当前执行文件的目录（用于模块路径解析） */
+    public void setCurrentDir(Path currentDir) {
+        this.currentDir = currentDir;
+    }
+
+    /** 获取模块加载器（懒初始化） */
+    private ModuleLoader getModuleLoader() {
+        if (moduleLoader == null) {
+            moduleLoader = new ModuleLoader(this);
+        }
+        return moduleLoader;
     }
 }

@@ -16,18 +16,71 @@ public class Parser {
     private final List<Token> tokens;
     /** 当前 Token 下标 */
     private int current = 0;
+    /** 解析过程中收集的错误列表 */
+    private final List<ParserException> errors = new ArrayList<>();
 
     public Parser(List<Token> tokens) {
         this.tokens = tokens;
     }
 
-    /** 解析整个程序，返回语句列表 */
+    /** 解析整个程序，返回语句列表；若有错误则抛出首个错误 */
     public List<Stmt> parse() {
         List<Stmt> statements = new ArrayList<>();
         while (!isAtEnd()) {
-            statements.add(declaration());
+            Stmt decl = safeDeclaration();
+            if (decl != null) {
+                statements.add(decl);
+            }
+        }
+        if (!errors.isEmpty()) {
+            throw errors.getFirst();
         }
         return statements;
+    }
+
+    /** 解析整个程序，返回语句列表，同时将所有错误收集到 errors 列表 */
+    public List<Stmt> parseCollectingErrors(List<ParserException> errors) {
+        List<Stmt> statements = new ArrayList<>();
+        while (!isAtEnd()) {
+            Stmt decl = safeDeclaration();
+            if (decl != null) {
+                statements.add(decl);
+            }
+        }
+        errors.addAll(this.errors);
+        return statements;
+    }
+
+    /** 安全解析声明：遇到错误时记录并同步到下一个语句边界 */
+    private Stmt safeDeclaration() {
+        try {
+            return declaration();
+        } catch (ParserException e) {
+            errors.add(e);
+            synchronize();
+            return null;
+        }
+    }
+
+    /** 错误恢复：跳过 Token 直到下一个语句边界 */
+    private void synchronize() {
+        advance();
+        while (!isAtEnd()) {
+            // 分号后就是新语句的开始
+            if (previous().type() == TokenType.SEMICOLON) return;
+            // 遇到语句/声明起始关键字时停止
+            switch (peek().type()) {
+                case VAR, LET, CONST, FUNCTION, CLASS, IF, WHILE, DO,
+                     FOR, RETURN, BREAK, CONTINUE, SWITCH, THROW, TRY,
+                     IMPORT, EXPORT -> { return; }
+                default -> advance();
+            }
+        }
+    }
+
+    /** 获取解析过程中收集的错误列表 */
+    public List<ParserException> getErrors() {
+        return errors;
     }
 
     // ==================== 声明 / 语句解析 ====================
