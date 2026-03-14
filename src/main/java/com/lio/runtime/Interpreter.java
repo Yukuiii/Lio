@@ -18,50 +18,36 @@ public class Interpreter {
     private final Environment globals = new Environment();
     /** 当前执行环境 */
     private Environment environment = globals;
+    /** 标准输出通道 */
+    private final LioOutputStream stdout;
+    /** 标准错误通道 */
+    private final LioOutputStream stderr;
 
     public Interpreter() {
+        this(LioOutputStream.STDOUT, LioOutputStream.STDERR);
+    }
+
+    /** 通过依赖注入指定输出通道 */
+    public Interpreter(LioOutputStream stdout, LioOutputStream stderr) {
+        this.stdout = stdout;
+        this.stderr = stderr;
         defineBuiltins();
     }
 
     /** 注册内置函数和对象 */
     private void defineBuiltins() {
+        // 构建打印内置函数（console.log 和 print 共用）
+        LioCallable printFn = nativePrintFn("print", stdout);
+
         // console 对象 — 使用 Map 模拟
         Map<String, Object> console = new HashMap<>();
-        console.put("log", (LioCallable) new LioCallable() {
-            @Override
-            public Object call(Interpreter interpreter, List<Object> arguments) {
-                StringBuilder sb = new StringBuilder();
-                for (int i = 0; i < arguments.size(); i++) {
-                    if (i > 0) sb.append(" ");
-                    sb.append(stringify(arguments.get(i)));
-                }
-                System.out.println(sb);
-                return null;
-            }
-            @Override
-            public int arity() { return -1; }
-            @Override
-            public String toString() { return "<native function log>"; }
-        });
+        console.put("log", nativePrintFn("log", stdout));
+        console.put("error", nativePrintFn("error", stderr));
+        console.put("warn", nativePrintFn("warn", stderr));
         globals.define("console", console);
 
         // print — 全局打印函数
-        globals.define("print", new LioCallable() {
-            @Override
-            public Object call(Interpreter interpreter, List<Object> arguments) {
-                StringBuilder sb = new StringBuilder();
-                for (int i = 0; i < arguments.size(); i++) {
-                    if (i > 0) sb.append(" ");
-                    sb.append(stringify(arguments.get(i)));
-                }
-                System.out.println(sb);
-                return null;
-            }
-            @Override
-            public int arity() { return -1; }
-            @Override
-            public String toString() { return "<native function print>"; }
-        });
+        globals.define("print", printFn);
 
         // parseInt
         globals.define("parseInt", new LioCallable() {
@@ -123,6 +109,26 @@ public class Interpreter {
         math.put("PI", Math.PI);
         math.put("E", Math.E);
         globals.define("Math", math);
+    }
+
+    /** 创建打印内置函数，通过底层通道输出 */
+    private LioCallable nativePrintFn(String name, LioOutputStream output) {
+        return new LioCallable() {
+            @Override
+            public Object call(Interpreter interpreter, List<Object> arguments) {
+                StringBuilder sb = new StringBuilder();
+                for (int i = 0; i < arguments.size(); i++) {
+                    if (i > 0) sb.append(" ");
+                    sb.append(stringify(arguments.get(i)));
+                }
+                output.writeln(sb.toString());
+                return null;
+            }
+            @Override
+            public int arity() { return -1; }
+            @Override
+            public String toString() { return "<native function " + name + ">"; }
+        };
     }
 
     /** 创建单参数数学内置函数的简便方法 */
