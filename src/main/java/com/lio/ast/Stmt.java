@@ -15,6 +15,9 @@ public sealed interface Stmt {
     /** 变量声明：var/let/const name = initializer */
     record VarDeclaration(Token name, Token kind, Expr initializer) implements Stmt {}
 
+    /** 解构赋值声明：var {a, b} = obj 或 var [x, y] = arr */
+    record DestructuringDecl(Token kind, List<DestructureTarget> targets, Expr initializer, boolean isArray) implements Stmt {}
+
     /** 块语句 */
     record Block(List<Stmt> statements) implements Stmt {}
 
@@ -36,8 +39,8 @@ public sealed interface Stmt {
     /** for-of 循环 */
     record ForOfStmt(Token name, Expr iterable, Stmt body) implements Stmt {}
 
-    /** 函数声明 */
-    record FunctionDecl(Token name, List<Token> params, List<Stmt> body) implements Stmt {}
+    /** 函数声明（参数支持默认值和 rest） */
+    record FunctionDecl(Token name, List<Expr.Param> params, List<Stmt> body) implements Stmt {}
 
     /** return 语句 */
     record ReturnStmt(Token keyword, Expr value) implements Stmt {}
@@ -71,4 +74,7 @@ public sealed interface Stmt {
 
     /** import 说明符 */
     record ImportSpecifier(Token imported, Token local) {}
+
+    /** 解构目标（属性名/变量名对） */
+    record DestructureTarget(Token key, Token alias, Expr defaultValue) {}
 }

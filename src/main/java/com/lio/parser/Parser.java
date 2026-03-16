@@ -66,9 +66,7 @@ public class Parser {
     private void synchronize() {
         advance();
         while (!isAtEnd()) {
-            // 分号后就是新语句的开始
             if (previous().type() == TokenType.SEMICOLON) return;
-            // 遇到语句/声明起始关键字时停止
             switch (peek().type()) {
                 case VAR, LET, CONST, FUNCTION, CLASS, IF, WHILE, DO,
                      FOR, RETURN, BREAK, CONTINUE, SWITCH, THROW, TRY,
@@ -95,9 +93,55 @@ public class Parser {
         return statement();
     }
 
-    /** 解析变量声明 */
+    /** 解析变量声明（支持解构赋值） */
     private Stmt varDeclaration() {
         Token kind = previous();
+
+        // 数组解构: let [a, b] = arr
+        if (match(TokenType.LEFT_BRACKET)) {
+            List<Stmt.DestructureTarget> targets = new ArrayList<>();
+            if (!check(TokenType.RIGHT_BRACKET)) {
+                do {
+                    Token name = consume(TokenType.IDENTIFIER, "期望变量名");
+                    Expr defaultValue = null;
+                    if (match(TokenType.EQUAL)) {
+                        defaultValue = assignment();
+                    }
+                    targets.add(new Stmt.DestructureTarget(name, name, defaultValue));
+                } while (match(TokenType.COMMA));
+            }
+            consume(TokenType.RIGHT_BRACKET, "期望 ']'");
+            consume(TokenType.EQUAL, "解构赋值需要初始化");
+            Expr initializer = expression();
+            consume(TokenType.SEMICOLON, "期望 ';'");
+            return new Stmt.DestructuringDecl(kind, targets, initializer, true);
+        }
+
+        // 对象解构: let {a, b: c} = obj
+        if (match(TokenType.LEFT_BRACE)) {
+            List<Stmt.DestructureTarget> targets = new ArrayList<>();
+            if (!check(TokenType.RIGHT_BRACE)) {
+                do {
+                    Token key = consume(TokenType.IDENTIFIER, "期望属性名");
+                    Token alias = key;
+                    if (match(TokenType.COLON)) {
+                        alias = consume(TokenType.IDENTIFIER, "期望别名");
+                    }
+                    Expr defaultValue = null;
+                    if (match(TokenType.EQUAL)) {
+                        defaultValue = assignment();
+                    }
+                    targets.add(new Stmt.DestructureTarget(key, alias, defaultValue));
+                } while (match(TokenType.COMMA));
+            }
+            consume(TokenType.RIGHT_BRACE, "期望 '}'");
+            consume(TokenType.EQUAL, "解构赋值需要初始化");
+            Expr initializer = expression();
+            consume(TokenType.SEMICOLON, "期望 ';'");
+            return new Stmt.DestructuringDecl(kind, targets, initializer, false);
+        }
+
+        // 普通变量声明
         Token name = consume(TokenType.IDENTIFIER, "期望变量名");
         Expr initializer = null;
         if (match(TokenType.EQUAL)) {
@@ -111,7 +155,7 @@ public class Parser {
     private Stmt functionDeclaration() {
         Token name = consume(TokenType.IDENTIFIER, "期望函数名");
         consume(TokenType.LEFT_PAREN, "期望 '('");
-        List<Token> params = parameterList();
+        List<Expr.Param> params = parameterList();
         consume(TokenType.RIGHT_PAREN, "期望 ')'");
         consume(TokenType.LEFT_BRACE, "期望 '{'");
         List<Stmt> body = blockBody();
@@ -139,7 +183,7 @@ public class Parser {
     private Stmt.FunctionDecl classMethod() {
         Token name = consume(TokenType.IDENTIFIER, "期望方法名");
         consume(TokenType.LEFT_PAREN, "期望 '('");
-        List<Token> params = parameterList();
+        List<Expr.Param> params = parameterList();
         consume(TokenType.RIGHT_PAREN, "期望 ')'");
         consume(TokenType.LEFT_BRACE, "期望 '{'");
         List<Stmt> body = blockBody();
@@ -150,7 +194,6 @@ public class Parser {
     private Stmt importStatement() {
         List<Stmt.ImportSpecifier> specifiers = new ArrayList<>();
         if (match(TokenType.LEFT_BRACE)) {
-            // import { a, b as c } from "module"
             do {
                 Token imported = consume(TokenType.IDENTIFIER, "期望导入名");
                 Token local = imported;
@@ -161,7 +204,6 @@ public class Parser {
             } while (match(TokenType.COMMA));
             consume(TokenType.RIGHT_BRACE, "期望 '}'");
         } else {
-            // import name from "module"
             Token name = consume(TokenType.IDENTIFIER, "期望默认导入名");
             specifiers.add(new Stmt.ImportSpecifier(name, name));
         }
@@ -240,7 +282,6 @@ public class Parser {
     private Stmt forStatement() {
         consume(TokenType.LEFT_PAREN, "期望 '('");
 
-        // 尝试检测 for-in / for-of
         if (match(TokenType.VAR, TokenType.LET, TokenType.CONST)) {
             Token kind = previous();
             Token name = consume(TokenType.IDENTIFIER, "期望变量名");
@@ -256,7 +297,6 @@ public class Parser {
                 Stmt body = statement();
                 return new Stmt.ForOfStmt(name, iterable, body);
             }
-            // 普通 for：已经消耗了 var/let/const name，继续解析初始化
             Expr initializer = null;
             if (match(TokenType.EQUAL)) {
                 initializer = expression();
@@ -265,7 +305,6 @@ public class Parser {
             return finishForStatement(init);
         }
 
-        // 无声明的 for
         Stmt init = null;
         if (!check(TokenType.SEMICOLON)) {
             init = new Stmt.ExpressionStmt(expression());
@@ -396,7 +435,7 @@ public class Parser {
         Expr expr = ternary();
 
         if (match(TokenType.EQUAL)) {
-            Expr value = assignment(); // 右结合
+            Expr value = assignment();
             if (expr instanceof Expr.Identifier id) {
                 return new Expr.Assign(id.name(), value);
             } else if (expr instanceof Expr.Get get) {
@@ -546,25 +585,20 @@ public class Parser {
 
     /** 一元运算 */
     private Expr unary() {
-        // 前缀一元运算符
         if (match(TokenType.BANG, TokenType.MINUS, TokenType.TILDE)) {
             Token operator = previous();
             Expr operand = unary();
             return new Expr.Unary(operator, operand);
         }
-        // 前缀 ++ / --
         if (match(TokenType.PLUS_PLUS, TokenType.MINUS_MINUS)) {
             Token operator = previous();
             Expr operand = unary();
             return new Expr.UpdateExpr(operator, operand, true);
         }
-        // typeof, void, delete
         if (match(TokenType.TYPEOF)) return new Expr.TypeofExpr(unary());
         if (match(TokenType.VOID)) return new Expr.VoidExpr(unary());
         if (match(TokenType.DELETE)) return new Expr.DeleteExpr(unary());
-        // new
         if (match(TokenType.NEW)) return newExpression();
-        // 展开运算符
         if (match(TokenType.DOT_DOT_DOT)) return new Expr.SpreadExpr(unary());
 
         return postfix();
@@ -573,7 +607,6 @@ public class Parser {
     /** new 表达式 */
     private Expr newExpression() {
         Expr callee = primary();
-        // 链式属性访问: new Foo.Bar()
         while (match(TokenType.DOT)) {
             Token name = consume(TokenType.IDENTIFIER, "期望属性名");
             callee = new Expr.Get(callee, name);
@@ -601,16 +634,13 @@ public class Parser {
         Expr expr = primary();
         while (true) {
             if (match(TokenType.LEFT_PAREN)) {
-                // 函数调用
                 List<Expr> args = argumentList();
                 Token paren = consume(TokenType.RIGHT_PAREN, "期望 ')'");
                 expr = new Expr.Call(expr, paren, args);
             } else if (match(TokenType.DOT)) {
-                // 属性访问
                 Token name = consume(TokenType.IDENTIFIER, "期望属性名");
                 expr = new Expr.Get(expr, name);
             } else if (match(TokenType.LEFT_BRACKET)) {
-                // 下标访问
                 Expr index = expression();
                 consume(TokenType.RIGHT_BRACKET, "期望 ']'");
                 expr = new Expr.IndexGet(expr, index);
@@ -623,41 +653,74 @@ public class Parser {
 
     /** 基本表达式 */
     private Expr primary() {
-        // 数字字面量
         if (match(TokenType.NUMBER)) return new Expr.Literal(previous().literal());
-        // 字符串字面量
         if (match(TokenType.STRING)) return new Expr.Literal(previous().literal());
-        // 模板字符串
-        if (match(TokenType.TEMPLATE_STRING)) return new Expr.TemplateLiteral((String) previous().literal());
-        // 布尔 / null / undefined
+
+        // 纯模板字符串（无插值）
+        if (match(TokenType.TEMPLATE_STRING)) {
+            String text = (String) previous().literal();
+            return new Expr.TemplateLiteral(List.of(text), List.of());
+        }
+        // 模板字符串插值
+        if (match(TokenType.TEMPLATE_HEAD)) {
+            return parseTemplateLiteral();
+        }
+
         if (match(TokenType.TRUE)) return new Expr.Literal(true);
         if (match(TokenType.FALSE)) return new Expr.Literal(false);
         if (match(TokenType.NULL)) return new Expr.Literal(null);
-        if (match(TokenType.UNDEFINED)) return new Expr.Literal(null); // undefined 也用 null 表示
-        // this
+        if (match(TokenType.UNDEFINED)) return new Expr.Literal(null);
         if (match(TokenType.THIS)) return new Expr.ThisExpr(previous());
-        // 标识符（可能是箭头函数 x => ...）
+
+        // super: super() 或 super.method()
+        if (match(TokenType.SUPER)) {
+            Token keyword = previous();
+            if (match(TokenType.DOT)) {
+                Token method = consume(TokenType.IDENTIFIER, "期望方法名");
+                return new Expr.SuperExpr(keyword, method);
+            }
+            // super() — 调用父类构造器，method 为 null
+            return new Expr.SuperExpr(keyword, null);
+        }
+
         if (match(TokenType.IDENTIFIER)) {
             Token name = previous();
             // 单参数箭头函数: x => expr
             if (match(TokenType.ARROW)) {
-                return arrowFunction(List.of(name));
+                return arrowFunction(List.of(new Expr.Param(name, null, false)));
             }
             return new Expr.Identifier(name);
         }
-        // 括号分组 或 箭头函数参数列表
         if (match(TokenType.LEFT_PAREN)) {
             return groupingOrArrow();
         }
-        // 数组字面量
         if (match(TokenType.LEFT_BRACKET)) return arrayLiteral();
-        // 对象字面量
         if (match(TokenType.LEFT_BRACE)) return objectLiteral();
-        // function 表达式
         if (match(TokenType.FUNCTION)) return functionExpression();
-        // 无参箭头函数的错误提示已在 groupingOrArrow 覆盖
 
         throw new ParserException("期望表达式，但遇到 '" + peek().lexeme() + "'", peek());
+    }
+
+    /** 解析模板字符串插值表达式 */
+    private Expr parseTemplateLiteral() {
+        List<String> strings = new ArrayList<>();
+        List<Expr> expressions = new ArrayList<>();
+        strings.add((String) previous().literal());
+
+        // 解析插值表达式
+        expressions.add(expression());
+
+        // 继续解析中间部分和尾部
+        while (match(TokenType.TEMPLATE_MIDDLE)) {
+            strings.add((String) previous().literal());
+            expressions.add(expression());
+        }
+
+        // 消耗尾部
+        consume(TokenType.TEMPLATE_TAIL, "期望模板字符串结尾");
+        strings.add((String) previous().literal());
+
+        return new Expr.TemplateLiteral(strings, expressions);
     }
 
     /** 解析括号分组或箭头函数 */
@@ -668,14 +731,33 @@ public class Parser {
             return arrowFunction(List.of());
         }
 
-        // 记录位置以便回溯
         int saved = current;
-        // 尝试解析为参数列表
+        // 尝试解析为参数列表（支持默认值和 rest）
         try {
-            List<Token> params = new ArrayList<>();
-            params.add(consume(TokenType.IDENTIFIER, ""));
-            while (match(TokenType.COMMA)) {
-                params.add(consume(TokenType.IDENTIFIER, ""));
+            List<Expr.Param> params = new ArrayList<>();
+            if (match(TokenType.DOT_DOT_DOT)) {
+                Token restName = consume(TokenType.IDENTIFIER, "期望参数名");
+                params.add(new Expr.Param(restName, null, true));
+            } else {
+                Token firstName = consume(TokenType.IDENTIFIER, "");
+                Expr defaultVal = null;
+                if (match(TokenType.EQUAL)) {
+                    defaultVal = assignment();
+                }
+                params.add(new Expr.Param(firstName, defaultVal, false));
+                while (match(TokenType.COMMA)) {
+                    if (match(TokenType.DOT_DOT_DOT)) {
+                        Token restName = consume(TokenType.IDENTIFIER, "期望参数名");
+                        params.add(new Expr.Param(restName, null, true));
+                        break;
+                    }
+                    Token paramName = consume(TokenType.IDENTIFIER, "");
+                    Expr defVal = null;
+                    if (match(TokenType.EQUAL)) {
+                        defVal = assignment();
+                    }
+                    params.add(new Expr.Param(paramName, defVal, false));
+                }
             }
             if (match(TokenType.RIGHT_PAREN) && match(TokenType.ARROW)) {
                 return arrowFunction(params);
@@ -692,13 +774,11 @@ public class Parser {
     }
 
     /** 解析箭头函数体 */
-    private Expr arrowFunction(List<Token> params) {
+    private Expr arrowFunction(List<Expr.Param> params) {
         List<Stmt> body;
         if (match(TokenType.LEFT_BRACE)) {
-            // 块体: (a, b) => { ... }
             body = blockBody();
         } else {
-            // 表达式体: (a, b) => expr — 包装为 return 语句
             Expr expr = assignment();
             body = List.of(new Stmt.ReturnStmt(previous(), expr));
         }
@@ -712,7 +792,7 @@ public class Parser {
             name = advance();
         }
         consume(TokenType.LEFT_PAREN, "期望 '('");
-        List<Token> params = parameterList();
+        List<Expr.Param> params = parameterList();
         consume(TokenType.RIGHT_PAREN, "期望 ')'");
         consume(TokenType.LEFT_BRACE, "期望 '{'");
         List<Stmt> body = blockBody();
@@ -739,20 +819,16 @@ public class Parser {
                 boolean computed = false;
                 Token key;
                 if (match(TokenType.LEFT_BRACKET)) {
-                    // 计算属性名: { [expr]: value }
                     computed = true;
-                    // 先用临时 key，实际的 key 会通过 computed 标记处理
                     Expr keyExpr = expression();
                     consume(TokenType.RIGHT_BRACKET, "期望 ']'");
                     consume(TokenType.COLON, "期望 ':'");
                     Expr value = assignment();
-                    // 使用一个合成的 token 作为 key
                     key = new Token(TokenType.IDENTIFIER, "[computed]", peek().line(), peek().column());
                     properties.add(new Expr.Property(key, value, true));
                     continue;
                 }
 
-                // 普通 key（标识符或字符串）
                 if (check(TokenType.IDENTIFIER) || check(TokenType.STRING) || check(TokenType.NUMBER)) {
                     key = advance();
                 } else {
@@ -760,11 +836,9 @@ public class Parser {
                 }
 
                 if (match(TokenType.COLON)) {
-                    // key: value
                     Expr value = assignment();
                     properties.add(new Expr.Property(key, value, false));
                 } else {
-                    // 简写属性: { name } 等价于 { name: name }
                     properties.add(new Expr.Property(key, new Expr.Identifier(key), false));
                 }
             } while (match(TokenType.COMMA));
@@ -775,12 +849,24 @@ public class Parser {
 
     // ==================== 辅助方法 ====================
 
-    /** 解析参数列表 */
-    private List<Token> parameterList() {
-        List<Token> params = new ArrayList<>();
+    /** 解析参数列表（支持默认值和 rest 参数） */
+    private List<Expr.Param> parameterList() {
+        List<Expr.Param> params = new ArrayList<>();
         if (!check(TokenType.RIGHT_PAREN)) {
             do {
-                params.add(consume(TokenType.IDENTIFIER, "期望参数名"));
+                // rest 参数: ...args
+                if (match(TokenType.DOT_DOT_DOT)) {
+                    Token restName = consume(TokenType.IDENTIFIER, "期望 rest 参数名");
+                    params.add(new Expr.Param(restName, null, true));
+                    break; // rest 必须是最后一个参数
+                }
+                Token paramName = consume(TokenType.IDENTIFIER, "期望参数名");
+                Expr defaultValue = null;
+                // 默认参数: name = expr
+                if (match(TokenType.EQUAL)) {
+                    defaultValue = assignment();
+                }
+                params.add(new Expr.Param(paramName, defaultValue, false));
             } while (match(TokenType.COMMA));
         }
         return params;

@@ -219,11 +219,54 @@ public class Lexer {
         addToken(TokenType.STRING, value.toString());
     }
 
-    /** 扫描模板字符串 */
+    /** 扫描模板字符串（支持 ${expr} 插值） */
     private void templateString() {
         StringBuilder value = new StringBuilder();
+
         while (!isAtEnd() && peek() != '`') {
             if (peek() == '\n') newLine();
+            // 检测 ${
+            if (peek() == '$' && peekNext() == '{') {
+                // 产生 HEAD token
+                addToken(TokenType.TEMPLATE_HEAD, value.toString());
+                advance(); // 消耗 $
+                advance(); // 消耗 {
+                templateBraceDepth = 1;
+                // 扫描插值内部表达式的 tokens，直到匹配的 }
+                scanInterpolation();
+                value = new StringBuilder();
+                // 继续扫描后续部分
+                start = current;
+                startColumn = column;
+                while (!isAtEnd() && peek() != '`') {
+                    if (peek() == '\n') newLine();
+                    if (peek() == '$' && peekNext() == '{') {
+                        // 产生 MIDDLE token
+                        addToken(TokenType.TEMPLATE_MIDDLE, value.toString());
+                        advance(); // 消耗 $
+                        advance(); // 消耗 {
+                        templateBraceDepth = 1;
+                        scanInterpolation();
+                        value = new StringBuilder();
+                        start = current;
+                        startColumn = column;
+                        continue;
+                    }
+                    if (peek() == '\\') {
+                        advance();
+                        if (isAtEnd()) throw new LexerException("未终止的模板字符串", line, startColumn);
+                        value.append(escapeChar(advance()));
+                    } else {
+                        value.append(advance());
+                    }
+                }
+                if (isAtEnd()) {
+                    throw new LexerException("未终止的模板字符串", line, startColumn);
+                }
+                advance(); // 消耗闭合反引号
+                addToken(TokenType.TEMPLATE_TAIL, value.toString());
+                return;
+            }
             if (peek() == '\\') {
                 advance();
                 if (isAtEnd()) throw new LexerException("未终止的模板字符串", line, startColumn);
@@ -236,7 +279,33 @@ public class Lexer {
             throw new LexerException("未终止的模板字符串", line, startColumn);
         }
         advance(); // 消耗闭合反引号
+        // 无插值的纯模板字符串
         addToken(TokenType.TEMPLATE_STRING, value.toString());
+    }
+
+    /** 扫描模板字符串插值中的 token（花括号平衡计数） */
+    private int templateBraceDepth = 0;
+
+    private void scanInterpolation() {
+        while (!isAtEnd() && templateBraceDepth > 0) {
+            start = current;
+            startColumn = column;
+            char c = peek();
+            if (c == '}') {
+                templateBraceDepth--;
+                if (templateBraceDepth == 0) {
+                    advance(); // 消耗闭合 }，不产生 token
+                    return;
+                }
+            } else if (c == '{') {
+                templateBraceDepth++;
+            }
+            // 正常扫描一个 token
+            scanToken();
+        }
+        if (templateBraceDepth > 0) {
+            throw new LexerException("未终止的模板字符串插值", line, startColumn);
+        }
     }
 
     /** 扫描数字字面量（整数/浮点/十六进制） */

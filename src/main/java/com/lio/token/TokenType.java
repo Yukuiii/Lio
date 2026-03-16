@@ -57,7 +57,10 @@ public enum TokenType {
     IDENTIFIER,         // 标识符
     STRING,             // 字符串字面量
     NUMBER,             // 数字字面量
-    TEMPLATE_STRING,    // 模板字符串
+    TEMPLATE_STRING,    // 模板字符串（无插值纯文本）
+    TEMPLATE_HEAD,      // 模板字符串头部 `text${  
+    TEMPLATE_MIDDLE,    // 模板字符串中部 }text${  
+    TEMPLATE_TAIL,      // 模板字符串尾部 }text`
 
     // ========== 关键字 - 变量声明 ==========
     VAR,        // var

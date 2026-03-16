@@ -4,7 +4,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Lio 类对象，作为构造器实现 LioCallable
+ * Lio 类对象，作为构造器实现 LioCallable，支持继承和 super 调用
  */
 public class LioClass implements LioCallable {
 
@@ -21,10 +21,10 @@ public class LioClass implements LioCallable {
     @Override
     public Object call(Interpreter interpreter, List<Object> arguments) {
         LioInstance instance = new LioInstance(this);
-        // 调用 constructor
+        // 调用 constructor（绑定 this 和 super）
         LioFunction constructor = findMethod("constructor");
         if (constructor != null) {
-            constructor.bind(instance).call(interpreter, arguments);
+            constructor.bind(instance, superclass).call(interpreter, arguments);
         }
         return instance;
     }

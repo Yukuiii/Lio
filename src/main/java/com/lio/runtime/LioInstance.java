@@ -15,14 +15,14 @@ public class LioInstance {
         this.lioClass = lioClass;
     }
 
-    /** 获取属性：先查实例字段，再查类方法 */
+    /** 获取属性：先查实例字段，再查类方法（绑定 this 和 super） */
     public Object get(String name) {
         if (fields.containsKey(name)) {
             return fields.get(name);
         }
         LioFunction method = lioClass.findMethod(name);
         if (method != null) {
-            return method.bind(this);
+            return method.bind(this, lioClass.getSuperclass());
         }
         throw new RuntimeException("未定义的属性: " + name);
     }

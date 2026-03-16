@@ -57,14 +57,17 @@ public sealed interface Expr {
     /** 对象字面量：{key: value} */
     record ObjectLiteral(List<Property> properties) implements Expr {}
 
-    /** 函数表达式 / 箭头函数 */
-    record FunctionExpr(Token name, List<Token> params, List<Stmt> body) implements Expr {}
+    /** 函数表达式 / 箭头函数（参数支持默认值） */
+    record FunctionExpr(Token name, List<Param> params, List<Stmt> body) implements Expr {}
 
     /** new 表达式：new Foo(args) */
     record NewExpr(Expr callee, List<Expr> arguments) implements Expr {}
 
     /** this 引用 */
     record ThisExpr(Token keyword) implements Expr {}
+
+    /** super 引用：super() 或 super.method() */
+    record SuperExpr(Token keyword, Token method) implements Expr {}
 
     /** 自增/自减：i++, --j */
     record UpdateExpr(Token operator, Expr operand, boolean prefix) implements Expr {}
@@ -81,9 +84,12 @@ public sealed interface Expr {
     /** 展开运算符：...args */
     record SpreadExpr(Expr operand) implements Expr {}
 
-    /** 模板字符串字面量 */
-    record TemplateLiteral(String value) implements Expr {}
+    /** 模板字符串字面量（支持 ${expr} 插值） */
+    record TemplateLiteral(List<String> strings, List<Expr> expressions) implements Expr {}
 
     /** 对象属性 */
     record Property(Token key, Expr value, boolean computed) {}
+
+    /** 函数参数（支持默认值和 rest） */
+    record Param(Token name, Expr defaultValue, boolean rest) {}
 }
