@@ -22,3 +22,4 @@ release.properties
 
 # === Logs ===
 *.log
+.cursor/
